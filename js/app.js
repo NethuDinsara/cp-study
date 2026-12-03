@@ -6,7 +6,7 @@ const CP = window.CP;
 /* ---------- storage ---------- */
 const KEY = 'cp-study-v1';
 const S = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch(e){ return {}; } })();
-['done','quiz','mastered','qscore','answers','lab','known'].forEach(k => S[k] = S[k] || {});
+['done','quiz','mastered','qscore','answers','lab','known','seen','defText','defOk','code','codeOk'].forEach(k => S[k] = S[k] || {});
 S.exams = S.exams || [];
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
 CP.state = S; CP.save = save;
@@ -67,44 +67,56 @@ const topicName = id => (lessonById(id)||{title:id}).title;
 /* ---------- sidebar ---------- */
 function renderSide(){
   const route = $('#route');
-  route.innerHTML = L.map(l => `<li class="${S.done[l.id]?'done':''}"><span class="stop"></span><a href="#/learn/${l.id}" data-id="${l.id}"><span class="wk">${esc(l.week)}</span>${esc(l.title)}</a></li>`).join('');
+  route.innerHTML = L.map(l => `<li class="${S.done[l.id]?'done':''}"><span class="stop"></span><a href="#/learn/${l.id}" data-id="${l.id}"><span class="wk">${L.indexOf(l)} · ${esc(l.week)}</span>${esc(l.title)}</a></li>`).join('');
 }
 function markActive(){
   const hash = location.hash || '#/';
   $$('.nav-main a').forEach(a => a.classList.toggle('active', hash === a.getAttribute('href') || (a.getAttribute('href')!=='#/' && hash.startsWith(a.getAttribute('href')))));
-  $$('#route a').forEach(a => a.classList.toggle('active', hash === '#/learn/' + a.dataset.id));
+  $$('#route a').forEach(a => a.classList.toggle('active', hash.split('#')[1].split('/')[2] === a.dataset.id && /^#\/(learn|teach)\//.test(hash)));
 }
 
 /* ---------- pages ---------- */
 const view = () => $('#view');
 function setWide(w){ view().classList.toggle('wide', !!w); }
 
-/* HOME */
+/* HOME (course) */
 CP.plan = [
-  {t:'0:00', h:'Warm-up: threads from zero', d:'What a thread is and how to start one. Watch the race condition happen.', l:['basics','create','race']},
-  {t:'1:00', h:'Scheduling, states and locks', d:'Priority, daemon, thread groups, the six states, the four synchronized forms, monitors, volatile.', l:['sched','lifecycle','sync']},
-  {t:'2:15', h:'Producer–consumer three ways', d:'wait/notify, BlockingQueue, ReentrantLock + Conditions. Play with the buffer simulator until “while not if” is obvious.', l:['waitnotify','locks']},
-  {t:'3:30', h:'Readers–writers and semaphores', d:'ReadWriteLock, P/V, binary vs counting, three-semaphore buffer.', l:['rw','sem','hazards']},
-  {t:'4:45', h:'Break – 20 minutes', d:'Walk, water, no screens. Then do the flashcards for Weeks 1–6 once.', l:[]},
-  {t:'5:05', h:'Thread pools and executors', d:'Why pools, built-in pools, the ThreadPoolExecutor algorithm and rejection policies. Trace tasks in the pool simulator.', l:['pools','custompool','callable']},
-  {t:'6:20', h:'Modern Java concurrency', d:'Virtual threads, latch/barrier/phaser/exchanger, atomics, concurrent collections.', l:['virtual','coord','atomic','collections']},
-  {t:'7:40', h:'Write the big programs from memory', d:'Code lab: bug hunts and fill-ins, then write the 15-mark programs in the Question bank without looking.', l:[], x:[['Code lab','#/lab'],['Coding questions','#/bank?kind=code']]},
-  {t:'8:40', h:'Full timed mock exam', d:'8 questions, 2 hours (or 90 min if short on time). Then self-mark with the checklists.', l:[], x:[['Start mock exam','#/exam']]},
-  {t:'10:40', h:'Final sweep', d:'Cheat sheet + flashcards marked “again”. Sleep at least a couple of hours if you can – memory consolidates while you sleep.', l:[], x:[['Cheat sheet','#/cheats'],['Flashcards','#/cards']]}
+  {t:'0:00', h:'Foundations', l:['java0','basics','create','race']},
+  {t:'1:30', h:'Scheduling, states and locks', l:['sched','lifecycle','sync']},
+  {t:'3:00', h:'Coordination', l:['waitnotify','locks','rw','sem','hazards']},
+  {t:'5:30', h:'Executors', l:['pools','custompool','callable']},
+  {t:'7:00', h:'Modern Java concurrency', l:['virtual','coord','atomic','collections']},
+  {t:'8:30', h:'Exam practice', l:[], x:[['Code lab','#/lab'],['Mock exam','#/exam'],['Flashcards','#/cards']]}
 ];
+const defsOf = id => (CP.defs[id]||[]);
+const tasksOf = id => (CP.practice[id]||[]);
+const defKey = (id, i) => id + ':' + i;
+function stageStatus(id){
+  const d = defsOf(id), t = tasksOf(id), l = lessonById(id);
+  return {
+    learn: !!S.seen[id],
+    define: d.length ? d.every((_,i)=>S.defOk[defKey(id,i)]) : true,
+    defineN: d.filter((_,i)=>S.defOk[defKey(id,i)]).length, defineT: d.length,
+    code: t.length ? t.every(x=>S.codeOk[x.id]) : true,
+    codeN: t.filter(x=>S.codeOk[x.id]).length, codeT: t.length,
+    check: S.quiz[id] != null, quizN: S.quiz[id], quizT: l ? l.quiz.length : 0
+  };
+}
+CP.stageStatus = stageStatus;
 function pageHome(){
   setWide(false);
   const doneN = L.filter(l => S.done[l.id]).length;
-  const codeQ = CP.questions.length, mast = Object.keys(S.mastered).filter(k=>S.mastered[k]).length;
+  const allDefs = L.reduce((a,l)=>a+defsOf(l.id).length,0), defsOk = Object.keys(S.defOk).filter(k=>S.defOk[k]).length;
+  const allTasks = L.reduce((a,l)=>a+tasksOf(l.id).length,0), tasksOk = Object.keys(S.codeOk).filter(k=>S.codeOk[k]).length;
   const best = S.exams.length ? Math.max(...S.exams.map(e=>e.pct)) : null;
-  const known = Object.keys(S.known).filter(k=>S.known[k]).length;
   const next = L.find(l => !S.done[l.id]) || L[0];
+  const tick = (ok, label) => `<span class="stg ${ok?'ok':''}">${ok?'✓':'○'} ${label}</span>`;
   view().innerHTML = `
   <section class="hero">
     <div>
-      <h1>Concurrent Programming, one thread at a time.</h1>
-      <p>Every theory point from Weeks 1–10 explained for a beginner, with simulators you can poke, exam-style questions with model answers and marking checklists, and a timed mock exam.</p>
-      <div class="row"><a class="btn" href="#/learn/${next.id}">${doneN? 'Continue with lesson ' + (L.indexOf(next)+1) : 'Start with lesson 1'}</a><a class="btn ghost" href="#/exam">Take a mock exam</a></div>
+      <h1>Concurrent programming in Java, from zero.</h1>
+      <p>A course for someone who knows basic Java and nothing about threads. Every topic goes the same way: understand the problem, learn the idea, write the definitions in your own words, then write the code yourself.</p>
+      <div class="row"><a class="btn" href="#/learn/${next.id}">${doneN? 'Continue with lesson ' + L.indexOf(next) : 'Start with lesson 0'}</a><a class="btn ghost" href="#/teach/${next.id}">Teach this lesson</a></div>
     </div>
     <div class="lanes" aria-label="Animated example of a race condition">
       <div class="lane a"><span class="who" style="color:var(--t1)">T1</span><div class="track" id="laneA"></div></div>
@@ -113,22 +125,30 @@ function pageHome(){
     </div>
   </section>
   <div class="stats">
-    <div class="stat"><b>${doneN}/${L.length}</b><span>lessons done</span><div class="bar"><i style="width:${doneN/L.length*100}%"></i></div></div>
-    <div class="stat"><b>${mast}/${codeQ}</b><span>exam questions mastered</span><div class="bar"><i style="width:${mast/codeQ*100}%"></i></div></div>
-    <div class="stat"><b>${known}/${CP.cards.length}</b><span>flashcards known</span><div class="bar"><i style="width:${known/CP.cards.length*100}%"></i></div></div>
-    <div class="stat"><b>${best==null?'–':best+'%'}</b><span>best mock score</span></div>
+    <div class="stat"><b>${doneN}/${L.length}</b><span>lessons finished</span><div class="bar"><i style="width:${doneN/L.length*100}%"></i></div></div>
+    <div class="stat"><b>${defsOk}/${allDefs}</b><span>definitions written</span><div class="bar"><i style="width:${defsOk/allDefs*100}%"></i></div></div>
+    <div class="stat"><b>${tasksOk}/${allTasks}</b><span>coding tasks passed</span><div class="bar"><i style="width:${tasksOk/allTasks*100}%"></i></div></div>
+    <div class="stat"><b>${best==null?'–':best+'%'}</b><span>best mock exam</span></div>
   </div>
-  <h2>Tonight’s route</h2>
-  <p class="muted">Times are from when you start. Each lesson ends with a quick check and the exam questions on that topic. Tick a lesson “done” and its stop fills in on the left.</p>
-  <ol class="plan">${CP.plan.map(b => `<li><div class="time">+${b.t}</div><div><h3>${esc(b.h)}</h3><div class="muted">${esc(b.d)}</div><div class="links">${b.l.map(id=>`<a class="${S.done[id]?'done':''}" href="#/learn/${id}">${S.done[id]?'✓ ':''}${esc(topicName(id))}</a>`).join('')}${(b.x||[]).map(x=>`<a href="${x[1]}">${esc(x[0])}</a>`).join('')}</div></div></li>`).join('')}</ol>
-  <h2>Jump in</h2>
+  <h2>How every lesson works</h2>
+  <ol class="howto">
+    <li><b>Learn.</b> Start from the problem, a real-life picture, then the Java. Simulators let you see threads interleave. Teachers can use “Teach” mode to present one idea per screen.</li>
+    <li><b>Define.</b> Write each key term in your own words. The app checks for the essential keywords and shows what is missing before you compare with the model definition.</li>
+    <li><b>Code.</b> Short programs in order of difficulty, with starter code, hints and automatic checks for the essential pieces. Then run it in your IDE.</li>
+    <li><b>Check.</b> A quick quiz and real exam questions with mark-scheme answers.</li>
+  </ol>
+  <h2>Course map</h2>
+  <ol class="course">${L.map((l,i) => { const s = stageStatus(l.id); return `<li class="${S.done[l.id]?'done':''}"><div class="cnum">${i}</div><div><a href="#/learn/${l.id}"><b>${esc(l.title)}</b></a> <span class="chip">${esc(l.week)}</span><div class="muted cdesc">${esc(l.summary)}</div><div class="stgs">${tick(s.learn,'Learn')}${tick(s.define,`Define ${s.defineN}/${s.defineT}`)}${tick(s.code,`Code ${s.codeN}/${s.codeT}`)}${tick(s.check,'Check')}</div></div></li>`; }).join('')}</ol>
+  <details class="crunch"><summary><b>Short on time before an exam?</b> A compressed overnight route</summary>
+  <ol class="plan">${CP.plan.map(b => `<li><div class="time">+${b.t}</div><div><h3>${esc(b.h)}</h3><div class="links">${b.l.map(id=>`<a class="${S.done[id]?'done':''}" href="#/learn/${id}">${S.done[id]?'✓ ':''}${esc(topicName(id))}</a>`).join('')}${(b.x||[]).map(x=>`<a href="${x[1]}">${esc(x[0])}</a>`).join('')}</div></div></li>`).join('')}</ol></details>
+  <h2>Practice and review</h2>
   <div class="tiles">
-    <a class="tile" href="#/sims"><b>Simulators</b><span>Race, states, buffer, semaphore, pool, locks, deadlock, latch/barrier, virtual threads</span></a>
-    <a class="tile" href="#/bank"><b>Question bank</b><span>${CP.questions.length} mock, formative and predicted questions with model answers</span></a>
+    <a class="tile" href="#/path"><b>Coding path</b><span>${allTasks} programs in order, from your first class to a thread pool</span></a>
+    <a class="tile" href="#/notebook"><b>Definition notebook</b><span>All your definitions in one place – export or print</span></a>
+    <a class="tile" href="#/sims"><b>Simulators</b><span>Nine interactive models of threads, locks and pools</span></a>
+    <a class="tile" href="#/bank"><b>Question bank</b><span>${CP.questions.length} exam questions with marking checklists</span></a>
     <a class="tile" href="#/lab"><b>Code lab</b><span>${CP.lab.length} bug hunts, fill-ins and predict-the-output drills</span></a>
-    <a class="tile" href="#/exam"><b>Mock exam</b><span>Timed, 8 questions, self-marked with checklists</span></a>
-    <a class="tile" href="#/cards"><b>Flashcards</b><span>${CP.cards.length} definitions for rapid recall</span></a>
-    <a class="tile" href="#/cheats"><b>Cheat sheet</b><span>Every comparison table on one page</span></a>
+    <a class="tile" href="#/exam"><b>Mock exam</b><span>Timed paper, self-marked</span></a>
   </div>`;
   heroLanes();
 }
@@ -194,25 +214,181 @@ function wireQuiz(root, qs, onDone){
     }));
   });
 }
-function pageLesson(id){
+/* ---- definition checking ---- */
+const norm = s => String(s).toLowerCase().replace(/[‘’]/g,"'").replace(/\s+/g,' ');
+function checkDef(text, keys){
+  const t = norm(text);
+  return keys.map(k => ({ key: k.split('|')[0], ok: k.split('|').some(alt => t.includes(norm(alt))) }));
+}
+/* ---- code checking ---- */
+const stripComments = c => c.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/.*$/mg,'');
+
+function introBox(id){
+  const it = CP.intro[id]; if(!it) return '';
+  return `<div class="introbox"><div><h4>The problem</h4><p>${inline(it.why)}</p></div>
+    <div><h4>You will learn</h4><ul>${it.learn.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>
+    ${it.needs.length?`<p class="muted" style="margin:0">Before this: ${it.needs.map(n=>`<a href="#/learn/${n}">${esc(topicName(n))}</a>`).join(', ')}</p>`:''}</div></div>`;
+}
+const STAGES = [['learn','1 Learn'],['define','2 Define'],['code','3 Code'],['check','4 Check']];
+
+function pageLesson(id, stage){
   setWide(false);
   const i = L.findIndex(l => l.id === id); const l = L[i];
   if(!l){ view().innerHTML = '<p>Lesson not found.</p>'; return; }
-  const qs = CP.questions.filter(q => q.topic === id);
+  stage = STAGES.some(s=>s[0]===stage) ? stage : 'learn';
+  const st = stageStatus(id);
   const prev = L[i-1], next = L[i+1];
+  const stOk = {learn:st.learn, define:st.define, code:st.code, check:st.check};
   view().innerHTML = `
-  <header class="lesson-head"><div class="meta"><span class="chip t1">${esc(l.week)}</span><span class="chip">about ${l.mins} min</span><span class="chip">Lesson ${i+1} of ${L.length}</span>${S.done[id]?'<span class="chip ok">done</span>':''}</div>
+  <header class="lesson-head"><div class="meta"><span class="chip t1">Lesson ${i} · ${esc(l.week)}</span><span class="chip">about ${l.mins} min to read</span>${S.done[id]?'<span class="chip ok">finished</span>':''}<a class="chip acc" href="#/teach/${id}">Teach mode</a></div>
   <h1>${esc(l.title)}</h1><p class="sum">${esc(l.summary)}</p></header>
-  <div class="onething"><h4>If you remember one thing</h4><p>${inline(l.oneThing)}</p></div>
-  ${l.blocks.map(renderBlock).join('')}
-  <section class="quiz"><h2>Check yourself</h2><p class="muted">Answer before you read the explanation. ${S.quiz[id]!=null?`Last score: ${S.quiz[id]}/${l.quiz.length}.`:''}</p>${quizHtml(l.quiz)}<div id="qres"></div></section>
-  ${qs.length?`<section><h2>Exam questions on this topic</h2><p class="muted">Try writing an answer first, then reveal the model answer and tick the marking points you covered.</p><div id="lessonQs"></div></section>`:''}
-  <div class="donebar"><span>${S.done[id]?'You marked this lesson as done.':'Finished reading and the quiz?'}</span><button class="btn ${S.done[id]?'ghost':'ok'}" id="doneBtn">${S.done[id]?'Mark as not done':'Mark lesson as done'}</button></div>
-  <nav class="pager">${prev?`<a href="#/learn/${prev.id}"><small>Previous</small>${esc(prev.title)}</a>`:'<span></span>'}${next?`<a class="next" href="#/learn/${next.id}"><small>Next</small>${esc(next.title)}</a>`:'<a class="next" href="#/exam"><small>Next</small>Mock exam</a>'}</nav>`;
-  wireQuiz($('.quiz'), l.quiz, (r,n) => { S.quiz[id] = r; save(); $('#qres').innerHTML = `<p class="score">${r}/${n} ${r===n?'– perfect.':r>=n-1?'– nearly there.':'– reread the traps and try the simulator again.'}</p>`; });
-  if(qs.length) renderQuestionList($('#lessonQs'), qs);
-  $('#doneBtn').onclick = () => { S.done[id] = !S.done[id]; save(); renderSide(); markActive(); if(S.done[id]) toast('Lesson done'); pageLesson(id); };
-  CP.mountViz(view());
+  <nav class="stages" aria-label="Lesson stages">${STAGES.map(([k,lab]) => `<a href="#/learn/${id}/${k}" class="${k===stage?'on':''} ${stOk[k]?'ok':''}">${stOk[k]?'✓ ':''}${lab}</a>`).join('')}</nav>
+  <div id="stage"></div>
+  <nav class="pager">${prev?`<a href="#/learn/${prev.id}"><small>Previous lesson</small>${esc(prev.title)}</a>`:'<span></span>'}${next?`<a class="next" href="#/learn/${next.id}"><small>Next lesson</small>${esc(next.title)}</a>`:'<a class="next" href="#/exam"><small>Next</small>Mock exam</a>'}</nav>`;
+  const el = $('#stage');
+  const nextStage = k => { const j = STAGES.findIndex(s=>s[0]===k); return STAGES[j+1]; };
+  const goNext = k => { const n = nextStage(k); return n ? `<div class="donebar"><span>Ready for the next step?</span><a class="btn" href="#/learn/${id}/${n[0]}">Go to ${n[1].slice(2)}</a></div>` : ''; };
+
+  if(stage==='learn'){
+    S.seen[id] = true; save();
+    el.innerHTML = introBox(id) + `<div class="onething"><h4>If you remember one thing</h4><p>${inline(l.oneThing)}</p></div>` + l.blocks.map(renderBlock).join('') + goNext('learn');
+    CP.mountViz(el);
+  }
+
+  if(stage==='define'){
+    const ds = defsOf(id);
+    el.innerHTML = `<div class="tip"><b>Write each definition in your own words</b> – one or two sentences, as you would in an exam. Press <i>Check</i> to see which essential ideas you included. Then compare with the model answer. You can always come back and improve it.</div>
+      ${ds.map((d,k)=>{ const key = defKey(id,k); return `<div class="defcard ${S.defOk[key]?'ok':''}" data-k="${k}">
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">${k+1}. ${esc(d[0])}</h3>${S.defOk[key]?'<span class="chip ok">done</span>':''}</div>
+        <textarea class="deftext" placeholder="${esc(d[0])} is …">${esc(S.defText[key]||'')}</textarea>
+        <div class="row"><button class="btn small" data-chk>Check</button><button class="btn small ghost" data-model>Show model definition</button></div>
+        <div class="defres"></div></div>`; }).join('')}
+      <p class="muted">Your definitions are collected in the <a href="#/notebook">Definition notebook</a>.</p>` + goNext('define');
+    $$('.defcard', el).forEach(card => {
+      const k = +card.dataset.k, d = ds[k], key = defKey(id,k), ta = $('textarea', card), res = $('.defres', card);
+      ta.addEventListener('input', () => { S.defText[key] = ta.value; save(); });
+      $('[data-chk]', card).onclick = () => {
+        if(ta.value.trim().split(/\s+/).length < 4){ res.innerHTML = '<p class="warn">Write at least a full sentence first.</p>'; return; }
+        const r = checkDef(ta.value, d[2]); const got = r.filter(x=>x.ok).length;
+        const pass = got === r.length;
+        res.innerHTML = `<p><b>${got}/${r.length} key ideas found.</b> ${pass ? 'Excellent – all the essentials are there.' : 'Think about how to include the missing idea(s), in your own words.'}</p>
+          <div class="keys">${r.map(x=>`<span class="chip ${x.ok?'ok':'lock'}">${x.ok?'✓':'✗'} ${esc(x.key)}</span>`).join('')}</div>
+          ${pass?'':'<button class="btn small ghost" data-accept style="margin-top:8px">My wording is right – mark as done</button>'}`;
+        if(pass){ S.defOk[key] = true; save(); card.classList.add('ok'); }
+        const acc = $('[data-accept]', res); if(acc) acc.onclick = () => { S.defOk[key] = true; save(); card.classList.add('ok'); acc.remove(); toast('Marked as done'); };
+      };
+      $('[data-model]', card).onclick = e => {
+        const ex = $('.model', card); if(ex){ ex.remove(); e.target.textContent='Show model definition'; return; }
+        res.insertAdjacentHTML('afterend', `<div class="model"><b>Model:</b> ${esc(d[1])}</div>`); e.target.textContent='Hide model definition';
+      };
+    });
+  }
+
+  if(stage==='code'){
+    const ts = tasksOf(id);
+    el.innerHTML = `<div class="tip"><b>Write the code yourself, in order.</b> Start from the starter code, use a hint only when stuck, and press <i>Check</i>: it looks for the essential pieces an examiner looks for. Then copy it into your IDE (IntelliJ, VS Code) and run it – seeing real threads interleave is the point.</div>
+      ${ts.map((t,k)=>`<div class="taskcard ${S.codeOk[t.id]?'ok':''}" id="task-${t.id}" data-t="${k}">
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">Task ${k+1}: ${esc(t.title)}</h3>${S.codeOk[t.id]?'<span class="chip ok">passed</span>':''}</div>
+        <p>${inline(t.task)}</p>
+        <textarea class="codearea" spellcheck="false">${esc(S.code[t.id] != null ? S.code[t.id] : t.starter)}</textarea>
+        <div class="row"><button class="btn small" data-chk>Check my code</button><button class="btn small ghost" data-hint>Hint (${t.hints.length})</button><button class="btn small ghost" data-sol>Show solution</button><button class="btn small ghost" data-copy2>Copy</button><button class="btn small ghost" data-reset>Reset</button></div>
+        <div class="hints"></div><div class="coderes"></div><div class="solbox"></div></div>`).join('')}` + goNext('code');
+    $$('.taskcard', el).forEach(card => {
+      const t = ts[+card.dataset.t], ta = $('textarea', card); let hintN = 0;
+      ta.addEventListener('input', () => { S.code[t.id] = ta.value; save(); });
+      ta.addEventListener('keydown', e => { if(e.key==='Tab'){ e.preventDefault(); const s = ta.selectionStart; ta.value = ta.value.slice(0,s) + '    ' + ta.value.slice(ta.selectionEnd); ta.selectionStart = ta.selectionEnd = s+4; S.code[t.id] = ta.value; save(); } });
+      $('[data-chk]', card).onclick = () => {
+        const code = stripComments(ta.value);
+        const r = t.checks.map(c => ({label:c[1], ok:c[0].test(code)}));
+        const opens = (code.match(/\{/g)||[]).length, closes = (code.match(/\}/g)||[]).length;
+        const got = r.filter(x=>x.ok).length, pass = got===r.length && opens===closes;
+        $('.coderes', card).innerHTML = `<ul class="checks">${r.map(x=>`<li class="${x.ok?'ok':'no'}">${x.ok?'✓':'✗'} ${inline(x.label)}</li>`).join('')}${opens!==closes?`<li class="no">✗ braces do not match: ${opens} “{” vs ${closes} “}”</li>`:''}</ul>
+          <p><b>${pass?'All checks passed – now run it in your IDE and read the output.':`${got}/${r.length} checks passed.`}</b></p>`;
+        if(pass){ S.codeOk[t.id] = true; save(); card.classList.add('ok'); toast('Task passed'); }
+      };
+      $('[data-hint]', card).onclick = e => { if(hintN < t.hints.length){ $('.hints', card).insertAdjacentHTML('beforeend', `<p class="hint">💡 ${inline(t.hints[hintN++])}</p>`); } if(hintN>=t.hints.length) e.target.disabled = true; };
+      $('[data-sol]', card).onclick = e => { const b = $('.solbox', card); if(b.innerHTML){ b.innerHTML=''; e.target.textContent='Show solution'; } else { b.innerHTML = codeBox(t.solution, 'Model solution – compare, don’t copy'); e.target.textContent='Hide solution'; } };
+      $('[data-copy2]', card).onclick = () => { (navigator.clipboard ? navigator.clipboard.writeText(ta.value) : Promise.reject()).then(()=>toast('Copied – paste into your IDE'), ()=>{ ta.select(); try{ document.execCommand('copy'); toast('Copied'); }catch(e){} }); };
+      $('[data-reset]', card).onclick = () => { if(confirm('Replace your code with the starter code?')){ ta.value = t.starter; S.code[t.id] = t.starter; save(); } };
+    });
+    const hash = location.hash.split('#task=')[1]; if(hash){ const tgt = document.getElementById('task-'+hash); if(tgt) setTimeout(()=>tgt.scrollIntoView(), 50); }
+  }
+
+  if(stage==='check'){
+    const qs = CP.questions.filter(q => q.topic === id);
+    el.innerHTML = `<section class="quiz" style="margin-top:10px;border:0;padding:0"><h2 style="margin-top:0">Quick quiz</h2><p class="muted">Answer before reading the explanation. ${S.quiz[id]!=null?`Last score: ${S.quiz[id]}/${l.quiz.length}.`:''}</p>${quizHtml(l.quiz)}<div id="qres"></div></section>
+      ${qs.length?`<section><h2>Exam questions on this topic</h2><p class="muted">Write an answer first, then reveal the model answer and tick the marking points you covered.</p><div id="lessonQs"></div></section>`:''}
+      <div class="donebar"><span>${S.done[id]?'This lesson is finished.':'Finished all four stages?'}</span><button class="btn ${S.done[id]?'ghost':'ok'}" id="doneBtn">${S.done[id]?'Mark as not finished':'Mark lesson as finished'}</button></div>`;
+    wireQuiz(el, l.quiz, (r,n) => { S.quiz[id] = r; save(); $('#qres').innerHTML = `<p class="score">${r}/${n} ${r===n?'– perfect.':r>=n-1?'– nearly there.':'– go back to Learn and try the simulator again.'}</p>`; });
+    if(qs.length) renderQuestionList($('#lessonQs'), qs);
+    $('#doneBtn').onclick = () => { S.done[id] = !S.done[id]; save(); renderSide(); markActive(); if(S.done[id]) toast('Lesson finished'); pageLesson(id, 'check'); };
+  }
+}
+
+/* ---- TEACH MODE ---- */
+function buildSlides(l){
+  const id = l.id, it = CP.intro[id], slides = [];
+  slides.push({title:l.title, html:`<p class="big-sub">${esc(l.week)} · Lesson ${L.indexOf(l)}</p>${it?`<h3>The problem</h3><p>${inline(it.why)}</p>`:''}`});
+  if(it) slides.push({title:'Today you will learn', html:`<ul>${it.learn.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`});
+  let cur = {title:l.title, parts:[]};
+  const heavy = t => ['code','table','viz','exam','trap','analogy'].includes(t);
+  const flush = () => { if(cur.parts.length) slides.push({title:cur.title, html:cur.parts.map(renderBlock).join(''), viz: cur.parts.some(b=>b.t==='viz')}); };
+  l.blocks.forEach(b => {
+    if(b.t==='h'){ flush(); cur = {title:b.text, parts:[]}; return; }
+    if(heavy(b.t) && cur.parts.some(p=>heavy(p.t))){ flush(); cur = {title:cur.title, parts:[]}; }
+    cur.parts.push(b);
+  });
+  flush();
+  slides.push({title:'If you remember one thing', html:`<p class="big-sub">${inline(l.oneThing)}</p>`});
+  const ds = defsOf(id); if(ds.length) slides.push({title:'Now write these definitions', html:`<ol>${ds.map(d=>`<li><b>${esc(d[0])}</b></li>`).join('')}</ol><p class="muted">Open the Define stage to write and check them.</p>`});
+  const ts = tasksOf(id); if(ts.length) slides.push({title:'Coding tasks', html:`<ol>${ts.map(t=>`<li><b>${esc(t.title)}</b> – ${inline(t.task)}</li>`).join('')}</ol>`});
+  return slides;
+}
+function pageTeach(id){
+  const l = lessonById(id) || L[0];
+  const slides = buildSlides(l); let k = 0;
+  const ov = $('#teach'); ov.classList.add('open'); document.body.style.overflow = 'hidden';
+  const draw = () => {
+    const s = slides[k];
+    ov.innerHTML = `<div class="tbar"><span>${esc(l.title)}</span><span>${k+1} / ${slides.length}</span><button class="icon-btn" data-x>Close (Esc)</button></div>
+      <div class="tslide"><h2>${inline(s.title)}</h2>${s.html}</div>
+      <div class="tnav"><button class="btn ghost" data-p ${k===0?'disabled':''}>← Back</button><div class="tdots">${slides.map((_,j)=>`<i class="${j===k?'on':''}"></i>`).join('')}</div><button class="btn" data-n>${k===slides.length-1?'Finish':'Next →'}</button></div>`;
+    if(s.viz) CP.mountViz(ov);
+    $('[data-x]', ov).onclick = close; $('[data-p]', ov).onclick = () => { if(k>0){ k--; draw(); } };
+    $('[data-n]', ov).onclick = () => { if(k<slides.length-1){ k++; draw(); } else { close(); location.hash = '#/learn/' + l.id + '/define'; } };
+  };
+  const close = () => { ov.classList.remove('open'); ov.innerHTML=''; document.body.style.overflow=''; CP._keys = null; if(location.hash.startsWith('#/teach')) history.replaceState(null,'','#/learn/'+l.id); route(); };
+  CP._keys = e => { if(e.key==='ArrowRight' || e.key==='PageDown'){ if(k<slides.length-1){ k++; draw(); } } else if(e.key==='ArrowLeft' || e.key==='PageUp'){ if(k>0){ k--; draw(); } } else if(e.key==='Escape') close(); };
+  draw();
+  pageLesson(l.id, 'learn');
+}
+
+/* ---- NOTEBOOK ---- */
+function pageNotebook(){
+  setWide(false);
+  const total = L.reduce((a,l)=>a+defsOf(l.id).length,0);
+  const written = L.reduce((a,l)=>a+defsOf(l.id).filter((_,i)=>(S.defText[defKey(l.id,i)]||'').trim()).length,0);
+  view().innerHTML = `<h1>Definition notebook</h1><p class="muted">Every definition you have written, in course order (${written}/${total} written). Export it as a Markdown file or print it as revision notes.</p>
+   <div class="row"><button class="btn" id="nbExport">Download my notebook (.md)</button><button class="btn ghost" id="nbPrint">Print</button><label class="row" style="gap:6px"><input type="checkbox" id="nbModel"> show model definitions too</label></div>
+   <div id="nb"></div>`;
+  const draw = () => { const showM = $('#nbModel').checked;
+    $('#nb').innerHTML = L.map((l,i)=> defsOf(l.id).length ? `<h2>${i}. ${esc(l.title)}</h2><dl class="nb">${defsOf(l.id).map((d,k)=>{ const t = S.defText[defKey(l.id,k)]||''; return `<dt>${esc(d[0])} ${S.defOk[defKey(l.id,k)]?'<span class="chip ok">✓</span>':''}</dt><dd>${t.trim()?esc(t):`<a href="#/learn/${l.id}/define" class="muted">not written yet – write it</a>`}${showM?`<div class="model"><b>Model:</b> ${esc(d[1])}</div>`:''}</dd>`; }).join('')}</dl>` : '').join(''); };
+  $('#nbModel').onchange = draw; draw();
+  $('#nbPrint').onclick = () => window.print();
+  $('#nbExport').onclick = () => {
+    let md = '# My concurrent programming definitions\n\n';
+    L.forEach((l,i) => { const ds = defsOf(l.id); if(!ds.length) return; md += `## ${i}. ${l.title}\n\n`; ds.forEach((d,k) => { md += `**${d[0]}**: ${(S.defText[defKey(l.id,k)]||'_(not written yet)_').trim()}\n\n`; }); });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([md], {type:'text/markdown'})); a.download = 'my-definitions.md'; a.click(); URL.revokeObjectURL(a.href);
+  };
+}
+
+/* ---- CODING PATH ---- */
+function pagePath(){
+  setWide(false);
+  let n = 0;
+  const all = L.reduce((a,l)=>a+tasksOf(l.id).length,0), ok = L.reduce((a,l)=>a+tasksOf(l.id).filter(t=>S.codeOk[t.id]).length,0);
+  view().innerHTML = `<h1>Coding path</h1><p class="muted">${all} programs in order. Each one uses only what the earlier ones taught. ${ok}/${all} passed.</p><div class="bar" style="margin-bottom:20px"><i style="width:${ok/all*100}%"></i></div>` +
+    L.map((l,i) => tasksOf(l.id).length ? `<h3>${i}. ${esc(l.title)}</h3><ol class="pathlist" start="${n+1}">${tasksOf(l.id).map(t=>{ n++; return `<li class="${S.codeOk[t.id]?'ok':''}"><a href="#/learn/${l.id}/code#task=${t.id}">${S.codeOk[t.id]?'✓ ':''}${esc(t.title)}</a></li>`; }).join('')}</ol>` : '').join('');
 }
 
 /* QUESTION CARDS */
@@ -374,7 +550,8 @@ function buildIndex(){
   searchIndex = [];
   L.forEach(l => { searchIndex.push({title:l.title, sub:'Lesson · '+l.week, href:'#/learn/'+l.id, text:(l.title+' '+l.summary+' '+l.oneThing+' '+l.blocks.map(b=>[b.html,b.text,(b.items||[]).join(' '),b.code,b.title,(b.rows||[]).flat().join(' ')].join(' ')).join(' ')).toLowerCase()}); });
   CP.questions.forEach(q => searchIndex.push({title:strip(q.q).slice(0,110), sub:'Question · '+q.source+' · '+q.marks+' marks', href:'#/bank?topic='+q.topic, text:(strip(q.q)+' '+strip(q.answer)+' '+(q.code||'')).toLowerCase()}));
-  CP.cards.forEach(c => searchIndex.push({title:c[1], sub:'Flashcard · '+c[2].slice(0,90), href:'#/cards?topic='+c[0], text:(c[1]+' '+c[2]).toLowerCase()}));
+    Object.keys(CP.defs).forEach(id => CP.defs[id].forEach(d => searchIndex.push({title:d[0], sub:'Definition · '+topicName(id), href:'#/learn/'+id+'/define', text:(d[0]+' '+d[1]).toLowerCase()})));
+  Object.keys(CP.practice).forEach(id => CP.practice[id].forEach(t => searchIndex.push({title:t.title, sub:'Coding task · '+topicName(id), href:'#/learn/'+id+'/code#task='+t.id, text:(t.title+' '+t.task+' '+t.solution).toLowerCase()})));
   CP.lab.forEach(x => searchIndex.push({title:x.title, sub:'Code lab', href:'#/lab/'+x.id, text:(x.title+' '+(x.intro||'')+' '+x.code).toLowerCase()}));
 }
 function openSearch(){
@@ -393,11 +570,14 @@ function runSearch(q){
 function route(){
   CP._keys = null; if(CP.stopViz) CP.stopViz();
   const hash = location.hash.slice(1) || '/';
-  const [path, qs] = hash.split('?'); const params = new URLSearchParams(qs||'');
+  const [path0, qs] = hash.split('?'); const path = path0.split('#')[0]; const params = new URLSearchParams(qs||'');
   const parts = path.split('/').filter(Boolean);
   $('#side').classList.remove('open');
   if(!parts.length) pageHome();
-  else if(parts[0]==='learn') pageLesson(parts[1]);
+  else if(parts[0]==='learn') pageLesson(parts[1], parts[2]);
+  else if(parts[0]==='teach') pageTeach(parts[1]);
+  else if(parts[0]==='notebook') pageNotebook();
+  else if(parts[0]==='path') pagePath();
   else if(parts[0]==='bank') pageBank(params);
   else if(parts[0]==='lab') pageLab(parts[1]);
   else if(parts[0]==='exam') CP.pageExam(view(), setWide);
@@ -406,8 +586,8 @@ function route(){
   else if(parts[0]==='sims') pageSims();
   else pageHome();
   markActive();
-  window.scrollTo(0,0);
-  const t = parts[0]==='learn' && lessonById(parts[1]) ? lessonById(parts[1]).title : ({bank:'Question bank',lab:'Code lab',exam:'Mock exam',cards:'Flashcards',cheats:'Cheat sheet',sims:'Simulators'})[parts[0]];
+  if(!location.hash.includes('#task=')) window.scrollTo(0,0);
+  const t = (parts[0]==='learn'||parts[0]==='teach') && lessonById(parts[1]) ? lessonById(parts[1]).title : ({bank:'Question bank',lab:'Code lab',exam:'Mock exam',cards:'Flashcards',cheats:'Cheat sheet',sims:'Simulators',notebook:'Definition notebook',path:'Coding path'})[parts[0]];
   document.title = (t ? t + ' – ' : '') + 'Thread Lanes · Concurrent Programming';
 }
 
